@@ -1,0 +1,15 @@
+{
+  "id": "com.mattermost.scheduled-posts",
+  "name": "Scheduled Posts Plugin",
+  "description": "지정된 시간에 채널 또는 특정 사용자(1:1 DM)에게 메시지를 예약 발송하는 플러그인",
+  "version": "0.1.0",
+  "min_server_version": "6.0.0",
+  "server": {
+    "executables": {
+      "linux-amd64": "server/dist/plugin-linux-amd64",
+      "darwin-amd64": "server/dist/plugin-darwin-amd64",
+      "darwin-arm64": "server/dist/plugin-darwin-arm64",
+      "windows-amd64": "server/dist/plugin-windows-amd64.exe"
+    }
+  }
+}

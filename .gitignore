@@ -1,0 +1,10 @@
+# Binaries and archives
+dist/
+*.tar.gz
+
+# macOS
+.DS_Store
+
+# Go
+*.test
+vendor/
