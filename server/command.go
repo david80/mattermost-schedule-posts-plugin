@@ -29,15 +29,21 @@ func (p *Plugin) registerCommand() error {
 }
 
 // ExecuteCommand handles execution of /schedule command.
+// ExecuteCommand handles execution of /schedule command.
 func (p *Plugin) ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
 	rawText := strings.TrimSpace(strings.TrimPrefix(args.Command, "/"+commandTrigger))
+	i18n := p.getI18n(args.UserId)
 
 	if rawText == "" {
 		// Open interactive dialog when typing /schedule with no arguments
-		if err := p.openScheduleDialog(args.TriggerId, args.ChannelId); err != nil {
+		if err := p.openScheduleDialog(args.TriggerId, args.ChannelId, args.UserId); err != nil {
+			errText := fmt.Sprintf("대화상자를 여는 중 오류가 발생했습니다: %v", err)
+			if !i18n.isKorean() {
+				errText = fmt.Sprintf("Error opening dialog: %v", err)
+			}
 			return &model.CommandResponse{
 				ResponseType: model.CommandResponseTypeEphemeral,
-				Text:         fmt.Sprintf("대화상자를 여는 중 오류가 발생했습니다: %v", err),
+				Text:         errText,
 			}, nil
 		}
 		return &model.CommandResponse{}, nil
@@ -48,76 +54,96 @@ func (p *Plugin) ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (*mo
 
 	switch subCommand {
 	case "help":
-		return p.handleHelpCommand(), nil
+		return p.handleHelpCommand(i18n), nil
 	case "list":
-		return p.handleListCommand(args.UserId), nil
+		return p.handleListCommand(args.UserId, i18n), nil
+	case "view":
+		if len(fields) < 2 {
+			msg := "확인할 예약 ID를 입력해주세요. 예: `/schedule view [예약ID]`"
+			if !i18n.isKorean() {
+				msg = "Please provide the reservation ID to view. e.g. `/schedule view [ID]`"
+			}
+			return &model.CommandResponse{
+				ResponseType: model.CommandResponseTypeEphemeral,
+				Text:         msg,
+			}, nil
+		}
+		return p.handleViewCommand(args.UserId, fields[1], i18n), nil
 	case "cancel":
 		if len(fields) < 2 {
 			return &model.CommandResponse{
 				ResponseType: model.CommandResponseTypeEphemeral,
-				Text:         "취소할 예약 ID를 입력해주세요. 예: `/schedule cancel [예약ID]`",
+				Text:         i18n.CancelMissingID(),
 			}, nil
 		}
-		return p.handleCancelCommand(args.UserId, fields[1]), nil
+		return p.handleCancelCommand(args.UserId, fields[1], i18n), nil
 	case "send":
-		return p.handleSendCommand(args, rawText), nil
+		return p.handleSendCommand(args, rawText, i18n), nil
 	default:
+		msg := fmt.Sprintf("알 수 없는 하위 명령어입니다: `%s`\n도움말을 보려면 `/schedule help`를 입력하세요.", subCommand)
+		if !i18n.isKorean() {
+			msg = fmt.Sprintf("Unknown subcommand: `%s`\nType `/schedule help` for available commands.", subCommand)
+		}
 		return &model.CommandResponse{
 			ResponseType: model.CommandResponseTypeEphemeral,
-			Text:         fmt.Sprintf("알 수 없는 하위 명령어입니다: `%s`\n도움말을 보려면 `/schedule help`를 입력하세요.", subCommand),
+			Text:         msg,
 		}, nil
 	}
 }
 
-func (p *Plugin) handleHelpCommand() *model.CommandResponse {
-	text := `### :alarm_clock: 예약 메시지 플러그인 도움말
+// cleanPreview creates a sanitized single-line snippet for table rendering, preventing broken markdown.
+func cleanPreview(msg string, maxLen int) string {
+	cleaned := strings.ReplaceAll(msg, "```", " ")
+	cleaned = strings.ReplaceAll(cleaned, "`", "'")
+	cleaned = strings.ReplaceAll(cleaned, "|", "\\|")
+	cleaned = strings.ReplaceAll(cleaned, "\r\n", " ")
+	cleaned = strings.ReplaceAll(cleaned, "\n", " ")
+	cleaned = strings.ReplaceAll(cleaned, "\t", " ")
 
-**사용 가능한 명령어:**
-- ` + "`/schedule`" + ` : 편리한 대화상자(팝업)를 열어 메시지를 예약합니다.
-- ` + "`/schedule send <대상> \"<메시지>\" in <상대시간>`" + ` : 일정 시간 뒤 발송 예약
-  - 예: ` + "`/schedule send @hong \"회의자료 부탁드립니다\" in 30m`" + ` (30분 후 @hong 님에게 DM)
-  - 예: ` + "`/schedule send ~town-square \"점검 안내\" in 2h`" + ` (2시간 후 town-square 채널에 발송)
-  - 예: ` + "`/schedule send here \"리마인더\" in 10m`" + ` (10분 후 현재 대화방에 발송)
-- ` + "`/schedule send <대상> \"<메시지>\" at \"YYYY-MM-DD HH:MM\"`" + ` : 지정 시각에 발송 예약
-  - 예: ` + "`/schedule send @charlie \"생일 축하합니다!\" at \"2026-09-17 09:00\"`" + `
-- ` + "`/schedule list`" + ` : 내가 예약한 메시지 목록 확인
-- ` + "`/schedule cancel <ID>`" + ` : 예약 취소
-`
+	for strings.Contains(cleaned, "  ") {
+		cleaned = strings.ReplaceAll(cleaned, "  ", " ")
+	}
+	cleaned = strings.TrimSpace(cleaned)
+
+	runes := []rune(cleaned)
+	if len(runes) > maxLen {
+		return string(runes[:maxLen]) + "..."
+	}
+	return cleaned
+}
+
+func (p *Plugin) handleHelpCommand(i18n *I18n) *model.CommandResponse {
 	return &model.CommandResponse{
 		ResponseType: model.CommandResponseTypeEphemeral,
-		Text:         text,
+		Text:         i18n.CommandHelpText(),
 	}
 }
 
-func (p *Plugin) handleListCommand(userID string) *model.CommandResponse {
+func (p *Plugin) handleListCommand(userID string, i18n *I18n) *model.CommandResponse {
 	posts, err := p.store.GetPostsByUser(userID)
 	if err != nil {
+		errText := fmt.Sprintf("예약 목록을 가져오는 중 오류가 발생했습니다: %v", err)
+		if !i18n.isKorean() {
+			errText = fmt.Sprintf("Error retrieving scheduled posts: %v", err)
+		}
 		return &model.CommandResponse{
 			ResponseType: model.CommandResponseTypeEphemeral,
-			Text:         fmt.Sprintf("예약 목록을 가져오는 중 오류가 발생했습니다: %v", err),
+			Text:         errText,
 		}
 	}
 
 	if len(posts) == 0 {
 		return &model.CommandResponse{
 			ResponseType: model.CommandResponseTypeEphemeral,
-			Text:         ":information_source: 현재 예약된 메시지가 없습니다.",
+			Text:         i18n.ListEmpty(),
 		}
 	}
 
 	var sb strings.Builder
-	sb.WriteString("### :clipboard: 내 예약 메시지 목록\n\n")
-	sb.WriteString("| 예약 ID | 수신 대상 | 발송 예정 시각 | 메시지 내용 | 취소 |\n")
-	sb.WriteString("| :--- | :--- | :--- | :--- | :--- |\n")
+	sb.WriteString(i18n.ListHeader())
 
 	for _, post := range posts {
-		msgPreview := post.Message
-		if len([]rune(msgPreview)) > 30 {
-			msgPreview = string([]rune(msgPreview)[:30]) + "..."
-		}
-		// Escape pipe characters in markdown table
-		msgPreview = strings.ReplaceAll(msgPreview, "|", "\\|")
-		msgPreview = strings.ReplaceAll(msgPreview, "\n", " ")
+		msgPreview := cleanPreview(post.Message, 30)
 
 		targetDisplay := post.TargetName
 		if post.TargetType == TargetTypeDM {
@@ -131,13 +157,83 @@ func (p *Plugin) handleListCommand(userID string) *model.CommandResponse {
 			post.ID[:8], targetDisplay, post.ScheduledTimeFormatted(), msgPreview, cancelCmd))
 	}
 
+	sb.WriteString(i18n.ListFooter())
+
 	return &model.CommandResponse{
 		ResponseType: model.CommandResponseTypeEphemeral,
 		Text:         sb.String(),
 	}
 }
 
-func (p *Plugin) handleCancelCommand(userID, postIDPrefix string) *model.CommandResponse {
+func (p *Plugin) handleViewCommand(userID, postIDPrefix string, i18n *I18n) *model.CommandResponse {
+	userPosts, err := p.store.GetPostsByUser(userID)
+	if err != nil {
+		errText := fmt.Sprintf("예약 목록 조회 오류: %v", err)
+		if !i18n.isKorean() {
+			errText = fmt.Sprintf("Error querying scheduled posts: %v", err)
+		}
+		return &model.CommandResponse{
+			ResponseType: model.CommandResponseTypeEphemeral,
+			Text:         errText,
+		}
+	}
+
+	var matchedPost *ScheduledPost
+	for _, post := range userPosts {
+		if strings.HasPrefix(post.ID, postIDPrefix) {
+			matchedPost = post
+			break
+		}
+	}
+
+	if matchedPost == nil {
+		return &model.CommandResponse{
+			ResponseType: model.CommandResponseTypeEphemeral,
+			Text:         i18n.CancelNotFound(postIDPrefix),
+		}
+	}
+
+	targetDisplay := matchedPost.TargetName
+	if matchedPost.TargetType == TargetTypeDM {
+		if i18n.isKorean() {
+			targetDisplay = "@" + targetDisplay + " 님에게 1:1 DM"
+		} else {
+			targetDisplay = "1:1 DM to @" + targetDisplay
+		}
+	} else {
+		if i18n.isKorean() {
+			targetDisplay = "~" + targetDisplay + " 채널"
+		} else {
+			targetDisplay = "~" + targetDisplay + " channel"
+		}
+	}
+
+	title := "### :mag: 예약 메시지 상세 확인 (마크다운 미리보기)\n\n"
+	if !i18n.isKorean() {
+		title = "### :mag: Scheduled Message Details (Markdown Preview)\n\n"
+	}
+
+	text := fmt.Sprintf("%s"+
+		"- **예약 ID**: `%s`\n"+
+		"- **수신 대상**: %s\n"+
+		"- **발송 예정 시각**: %s\n"+
+		"- **취소 명령어**: `/schedule cancel %s`\n\n"+
+		"**[예약된 메시지 본문]**\n\n%s",
+		title,
+		matchedPost.ID[:8],
+		targetDisplay,
+		matchedPost.ScheduledTimeFormatted(),
+		matchedPost.ID[:8],
+		matchedPost.Message,
+	)
+
+	return &model.CommandResponse{
+		ResponseType: model.CommandResponseTypeEphemeral,
+		Text:         text,
+	}
+}
+
+func (p *Plugin) handleCancelCommand(userID, postIDPrefix string, i18n *I18n) *model.CommandResponse {
 	userPosts, err := p.store.GetPostsByUser(userID)
 	if err != nil {
 		return &model.CommandResponse{
@@ -157,20 +253,24 @@ func (p *Plugin) handleCancelCommand(userID, postIDPrefix string) *model.Command
 	if matchedPost == nil {
 		return &model.CommandResponse{
 			ResponseType: model.CommandResponseTypeEphemeral,
-			Text:         fmt.Sprintf(":x: ID가 `%s`로 시작하는 본인의 예약 메시지를 찾을 수 없습니다.", postIDPrefix),
+			Text:         i18n.CancelNotFound(postIDPrefix),
 		}
 	}
 
 	if err := p.store.DeletePost(matchedPost.ID); err != nil {
+		errText := fmt.Sprintf(":x: 예약 취소 중 오류가 발생했습니다: %v", err)
+		if !i18n.isKorean() {
+			errText = fmt.Sprintf(":x: Error cancelling scheduled post: %v", err)
+		}
 		return &model.CommandResponse{
 			ResponseType: model.CommandResponseTypeEphemeral,
-			Text:         fmt.Sprintf(":x: 예약 취소 중 오류가 발생했습니다: %v", err),
+			Text:         errText,
 		}
 	}
 
 	return &model.CommandResponse{
 		ResponseType: model.CommandResponseTypeEphemeral,
-		Text:         fmt.Sprintf(":white_check_mark: 예약 ID `%s`의 발송이 성공적으로 취소되었습니다.", matchedPost.ID[:8]),
+		Text:         i18n.CancelSuccess(matchedPost.ID[:8]),
 	}
 }
 
@@ -180,7 +280,7 @@ var (
 	sendAtRegex = regexp.MustCompile(`(?i)^send\s+(@?[\w\.-]+|~[\w\.-]+)\s+"([^"]+)"\s+at\s+"([^"]+)"$`)
 )
 
-func (p *Plugin) handleSendCommand(args *model.CommandArgs, rawText string) *model.CommandResponse {
+func (p *Plugin) handleSendCommand(args *model.CommandArgs, rawText string, i18n *I18n) *model.CommandResponse {
 	var targetStr, messageStr string
 	var scheduledTime time.Time
 
@@ -194,7 +294,7 @@ func (p *Plugin) handleSendCommand(args *model.CommandArgs, rawText string) *mod
 		if err != nil {
 			return &model.CommandResponse{
 				ResponseType: model.CommandResponseTypeEphemeral,
-				Text:         fmt.Sprintf(":x: 잘못된 시간 단위입니다: `%s` (예: `10m`, `1h`, `2h30m`)", durationStr),
+				Text:         ":x: " + i18n.ErrInvalidRelativeTime(durationStr),
 			}
 		}
 		scheduledTime = time.Now().Add(dur)
@@ -213,32 +313,43 @@ func (p *Plugin) handleSendCommand(args *model.CommandArgs, rawText string) *mod
 		if parseErr != nil {
 			return &model.CommandResponse{
 				ResponseType: model.CommandResponseTypeEphemeral,
-				Text:         fmt.Sprintf(":x: 날짜 형식이 올바르지 않습니다: `%s` (예: `2026-09-17 14:30`)", atTimeStr),
+				Text:         ":x: " + i18n.ErrInvalidDateFormat(),
 			}
 		}
 	} else {
+		helpMsg := ":x: 커맨드 형식이 올바르지 않습니다.\n" +
+			"예시 1: `/schedule send @user \"내용\" in 30m`\n" +
+			"예시 2: `/schedule send ~channel \"내용\" at \"2026-09-17 09:00\"`\n" +
+			"간편하게 입력하려면 `/schedule` 만 입력하여 팝업 창을 이용하세요."
+		if !i18n.isKorean() {
+			helpMsg = ":x: Invalid command format.\n" +
+				"Example 1: `/schedule send @user \"message\" in 30m`\n" +
+				"Example 2: `/schedule send ~channel \"message\" at \"2026-09-17 09:00\"`\n" +
+				"Or simply type `/schedule` to use the interactive popup."
+		}
 		return &model.CommandResponse{
 			ResponseType: model.CommandResponseTypeEphemeral,
-			Text: ":x: 커맨드 형식이 올바르지 않습니다.\n" +
-				"예시 1: `/schedule send @user \"내용\" in 30m`\n" +
-				"예시 2: `/schedule send ~channel \"내용\" at \"2026-09-17 09:00\"`\n" +
-				"간편하게 입력하려면 `/schedule` 만 입력하여 팝업 창을 이용하세요.",
+			Text:         helpMsg,
 		}
 	}
 
 	if scheduledTime.Before(time.Now()) {
 		return &model.CommandResponse{
 			ResponseType: model.CommandResponseTypeEphemeral,
-			Text:         ":x: 예약 시간은 현재 시각 이후여야 합니다.",
+			Text:         ":x: " + i18n.ErrTimeInPast(),
 		}
 	}
 
 	// Resolve Target
 	targetType, targetID, targetName, err := p.resolveTarget(args.TeamId, args.ChannelId, targetStr)
 	if err != nil {
+		failPrefix := ":x: 수신 대상 확인 실패: %v"
+		if !i18n.isKorean() {
+			failPrefix = ":x: Failed to resolve recipient: %v"
+		}
 		return &model.CommandResponse{
 			ResponseType: model.CommandResponseTypeEphemeral,
-			Text:         fmt.Sprintf(":x: 수신 대상 확인 실패: %v", err),
+			Text:         fmt.Sprintf(failPrefix, err),
 		}
 	}
 
@@ -262,30 +373,32 @@ func (p *Plugin) handleSendCommand(args *model.CommandArgs, rawText string) *mod
 	}
 
 	if err := p.store.SavePost(newPost); err != nil {
+		saveErr := fmt.Sprintf(":x: 예약 메시지 저장 실패: %v", err)
+		if !i18n.isKorean() {
+			saveErr = fmt.Sprintf(":x: Failed to save scheduled post: %v", err)
+		}
 		return &model.CommandResponse{
 			ResponseType: model.CommandResponseTypeEphemeral,
-			Text:         fmt.Sprintf(":x: 예약 메시지 저장 실패: %v", err),
+			Text:         saveErr,
 		}
 	}
 
 	targetDisplay := targetName
 	if targetType == TargetTypeDM {
-		targetDisplay = "@" + targetName + " 님에게 1:1 DM"
+		if i18n.isKorean() {
+			targetDisplay = "@" + targetName + " 님에게 1:1 DM"
+		} else {
+			targetDisplay = "1:1 DM to @" + targetName
+		}
 	} else {
-		targetDisplay = "~" + targetName + " 채널"
+		if i18n.isKorean() {
+			targetDisplay = "~" + targetName + " 채널"
+		} else {
+			targetDisplay = "~" + targetName + " channel"
+		}
 	}
 
-	respText := fmt.Sprintf(":white_check_mark: **메시지가 예약되었습니다!**\n"+
-		"- **수신 대상**: %s\n"+
-		"- **발송 예정 시각**: %s\n"+
-		"- **메시지 내용**: %s\n"+
-		"- **예약 ID**: `%s` (취소: `/schedule cancel %s`)",
-		targetDisplay,
-		newPost.ScheduledTimeFormatted(),
-		messageStr,
-		newPost.ID[:8],
-		newPost.ID[:8],
-	)
+	respText := i18n.DialogSuccessConfirmation(targetDisplay, newPost.ScheduledTimeFormatted(), newPost.ID[:8], messageStr)
 
 	return &model.CommandResponse{
 		ResponseType: model.CommandResponseTypeEphemeral,
@@ -313,6 +426,9 @@ func (p *Plugin) resolveTarget(teamID, currentChannelID, targetStr string) (stri
 		if appErr != nil {
 			return "", "", "", fmt.Errorf("사용자 '@%s'를 찾을 수 없습니다: %v", username, appErr)
 		}
+		if user.DeleteAt != 0 {
+			return "", "", "", fmt.Errorf("사용자 '@%s'는 비활성화(deactivated)된 계정입니다", username)
+		}
 		return TargetTypeDM, user.Id, user.Username, nil
 	}
 
@@ -322,6 +438,9 @@ func (p *Plugin) resolveTarget(teamID, currentChannelID, targetStr string) (stri
 	if appErr != nil {
 		// Could also be a username without @
 		if user, uErr := p.API.GetUserByUsername(channelName); uErr == nil && user != nil {
+			if user.DeleteAt != 0 {
+				return "", "", "", fmt.Errorf("사용자 '%s'는 비활성화(deactivated)된 계정입니다", channelName)
+			}
 			return TargetTypeDM, user.Id, user.Username, nil
 		}
 		return "", "", "", fmt.Errorf("채널 또는 사용자 '%s'를 찾을 수 없습니다: %v", channelName, appErr)

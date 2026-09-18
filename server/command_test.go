@@ -119,3 +119,142 @@ func TestCommandRegexParsing(t *testing.T) {
 		})
 	}
 }
+
+func TestCalculateQuickTime(t *testing.T) {
+	loc := time.FixedZone("KST", 9*3600)
+	now := time.Date(2026, 9, 18, 14, 0, 0, 0, loc) // Friday 14:00
+
+	t.Run("in_10m", func(t *testing.T) {
+		got, err := calculateQuickTime("in_10m", now, loc)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		expected := now.Add(10 * time.Minute)
+		if !got.Equal(expected) {
+			t.Errorf("expected %v, got %v", expected, got)
+		}
+	})
+
+	t.Run("in_30m", func(t *testing.T) {
+		got, err := calculateQuickTime("in_30m", now, loc)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		expected := now.Add(30 * time.Minute)
+		if !got.Equal(expected) {
+			t.Errorf("expected %v, got %v", expected, got)
+		}
+	})
+
+	t.Run("in_1h", func(t *testing.T) {
+		got, err := calculateQuickTime("in_1h", now, loc)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		expected := now.Add(1 * time.Hour)
+		if !got.Equal(expected) {
+			t.Errorf("expected %v, got %v", expected, got)
+		}
+	})
+
+	t.Run("tomorrow_0900", func(t *testing.T) {
+		got, err := calculateQuickTime("tomorrow_0900", now, loc)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		expected := time.Date(2026, 9, 19, 9, 0, 0, 0, loc)
+		if !got.Equal(expected) {
+			t.Errorf("expected %v, got %v", expected, got)
+		}
+	})
+
+	t.Run("next_mon_0900", func(t *testing.T) {
+		got, err := calculateQuickTime("next_mon_0900", now, loc)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		// 2026-09-18 is Friday. Next Monday is 2026-09-21.
+		expected := time.Date(2026, 9, 21, 9, 0, 0, 0, loc)
+		if !got.Equal(expected) {
+			t.Errorf("expected %v, got %v", expected, got)
+		}
+	})
+
+	t.Run("invalid_preset", func(t *testing.T) {
+		_, err := calculateQuickTime("invalid", now, loc)
+		if err == nil {
+			t.Error("expected error for invalid preset, got nil")
+		}
+	})
+}
+
+func TestI18nTranslations(t *testing.T) {
+	ko := &I18n{locale: "ko"}
+	en := &I18n{locale: "en"}
+
+	if ko.DialogTitle() != "메시지 예약 발송" {
+		t.Errorf("expected Korean dialog title, got %s", ko.DialogTitle())
+	}
+	if en.DialogTitle() != "Schedule a Message" {
+		t.Errorf("expected English dialog title, got %s", en.DialogTitle())
+	}
+
+	if ko.ErrUserDeactivated() != "선택한 사용자는 비활성화(deactivated)된 계정입니다." {
+		t.Errorf("unexpected Korean deactivated message: %s", ko.ErrUserDeactivated())
+	}
+	if en.ErrUserDeactivated() != "The selected user account is deactivated." {
+		t.Errorf("unexpected English deactivated message: %s", en.ErrUserDeactivated())
+	}
+
+	optsKo := ko.QuickTimeOptions()
+	optsEn := en.QuickTimeOptions()
+	if optsKo["in_30m"] != "30분 후 (기본값)" {
+		t.Errorf("unexpected Korean quick time option: %s", optsKo["in_30m"])
+	}
+	if optsEn["in_30m"] != "30 minutes later (Default)" {
+		t.Errorf("unexpected English quick time option: %s", optsEn["in_30m"])
+	}
+}
+
+func TestCleanPreview(t *testing.T) {
+	tests := []struct {
+		input    string
+		maxLen   int
+		expected string
+	}{
+		{
+			input:    "일반 텍스트 메시지입니다.",
+			maxLen:   30,
+			expected: "일반 텍스트 메시지입니다.",
+		},
+		{
+			input:    "줄바꿈이\n포함된\r\n메시지\t테스트",
+			maxLen:   30,
+			expected: "줄바꿈이 포함된 메시지 테스트",
+		},
+		{
+			input:    "```go\nfunc main() {}\n```",
+			maxLen:   30,
+			expected: "go func main() {}",
+		},
+		{
+			input:    "파이프|기호와 `백틱`이 들어간 메시지",
+			maxLen:   40,
+			expected: "파이프\\|기호와 '백틱'이 들어간 메시지",
+		},
+		{
+			input:    "매우매우매우매우매우매우매우 긴 메시지입니다. 이 텍스트는 잘려야 합니다.",
+			maxLen:   10,
+			expected: "매우매우매우매우매우...",
+		},
+	}
+
+	for _, tt := range tests {
+		got := cleanPreview(tt.input, tt.maxLen)
+		if got != tt.expected {
+			t.Errorf("cleanPreview(%q, %d) = %q; want %q", tt.input, tt.maxLen, got, tt.expected)
+		}
+	}
+}
+
+

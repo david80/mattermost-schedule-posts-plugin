@@ -95,8 +95,9 @@ func (s *Scheduler) sendPost(post *ScheduledPost) {
 	}
 
 	// Prepare the post message
-	// Prefix with indicator that this is a scheduled post
-	formattedMessage := fmt.Sprintf(":alarm_clock: *[예약 발송]*\n%s", post.Message)
+	i18n := s.plugin.getI18n(post.CreatorID)
+	// Prefix with indicator that this is a scheduled post (separated by double newline for markdown rendering)
+	formattedMessage := fmt.Sprintf("%s\n\n%s", i18n.ScheduledPostHeader(""), post.Message)
 
 	msgPost := &model.Post{
 		ChannelId: targetChannelID,
@@ -110,7 +111,7 @@ func (s *Scheduler) sendPost(post *ScheduledPost) {
 		// Fallback: send as Bot user if creator lacks direct posting permission
 		if s.plugin.botUserID != "" {
 			msgPost.UserId = s.plugin.botUserID
-			msgPost.Message = fmt.Sprintf(":alarm_clock: *[@%s 님의 예약 발송]*\n%s", post.CreatorUsername, post.Message)
+			msgPost.Message = fmt.Sprintf("%s\n\n%s", i18n.ScheduledPostHeader(post.CreatorUsername), post.Message)
 			createdPost, appErr = s.plugin.API.CreatePost(msgPost)
 		}
 	}

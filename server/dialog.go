@@ -11,38 +11,111 @@ import (
 	"github.com/mattermost/mattermost/server/public/model"
 )
 
+// calculateQuickTime calculates target time from quick preset.
+func calculateQuickTime(preset string, now time.Time, loc *time.Location) (time.Time, error) {
+	if loc == nil {
+		loc = time.Local
+	}
+	nowInLoc := now.In(loc)
+
+	switch preset {
+	case "in_10m":
+		return now.Add(10 * time.Minute), nil
+	case "in_30m":
+		return now.Add(30 * time.Minute), nil
+	case "in_1h":
+		return now.Add(1 * time.Hour), nil
+	case "in_2h":
+		return now.Add(2 * time.Hour), nil
+	case "in_3h":
+		return now.Add(3 * time.Hour), nil
+	case "tomorrow_0900":
+		tomorrow := nowInLoc.AddDate(0, 0, 1)
+		target := time.Date(tomorrow.Year(), tomorrow.Month(), tomorrow.Day(), 9, 0, 0, 0, loc)
+		return target, nil
+	case "tomorrow_1300":
+		tomorrow := nowInLoc.AddDate(0, 0, 1)
+		target := time.Date(tomorrow.Year(), tomorrow.Month(), tomorrow.Day(), 13, 0, 0, 0, loc)
+		return target, nil
+	case "next_mon_0900":
+		daysUntilMon := (int(time.Monday) - int(nowInLoc.Weekday()) + 7) % 7
+		if daysUntilMon == 0 {
+			daysUntilMon = 7
+		}
+		nextMon := nowInLoc.AddDate(0, 0, daysUntilMon)
+		target := time.Date(nextMon.Year(), nextMon.Month(), nextMon.Day(), 9, 0, 0, 0, loc)
+		return target, nil
+	default:
+		return time.Time{}, fmt.Errorf("알 수 없는 프리셋입니다: %s", preset)
+	}
+}
+
 // openScheduleDialog opens the interactive modal dialog for scheduling a post.
-func (p *Plugin) openScheduleDialog(triggerID, channelID string) error {
+func (p *Plugin) openScheduleDialog(triggerID, channelID, userID string) error {
+	i18n := p.getI18n(userID)
+	opts := i18n.QuickTimeOptions()
+
+	quickTimeOptions := []*model.PostActionOptions{
+		{Text: opts["in_10m"], Value: "in_10m"},
+		{Text: opts["in_30m"], Value: "in_30m"},
+		{Text: opts["in_1h"], Value: "in_1h"},
+		{Text: opts["in_2h"], Value: "in_2h"},
+		{Text: opts["in_3h"], Value: "in_3h"},
+		{Text: opts["tomorrow_0900"], Value: "tomorrow_0900"},
+		{Text: opts["tomorrow_1300"], Value: "tomorrow_1300"},
+		{Text: opts["next_mon_0900"], Value: "next_mon_0900"},
+		{Text: opts["custom"], Value: "custom"},
+	}
+
 	dialog := model.OpenDialogRequest{
 		TriggerId: triggerID,
 		URL:       fmt.Sprintf("/plugins/%s/dialog/submit", manifest.Id),
 		Dialog: model.Dialog{
-			Title:            "메시지 예약 발송",
-			IntroductionText: "채널 또는 동료(1:1 DM)에게 지정된 시간에 메시지를 예약 발송합니다.",
-			SubmitLabel:      "예약 등록",
+			Title:            i18n.DialogTitle(),
+			IntroductionText: i18n.DialogIntro(),
+			SubmitLabel:      i18n.DialogSubmitLabel(),
 			Elements: []model.DialogElement{
 				{
-					DisplayName: "수신 대상 (@사용자명 또는 ~채널명)",
-					Name:        "target",
-					Type:        "text",
-					Placeholder: "@username (1:1 DM) 또는 ~channel 또는 here",
-					HelpText:    "특정 동료에게 보내려면 @사용자명, 현재 채널에 보내려면 here 또는 채널명을 입력하세요.",
-					Default:     "here",
+					DisplayName: i18n.TargetUserDisplayName(),
+					Name:        "target_user",
+					Type:        "select",
+					DataSource:  "users",
+					Placeholder: i18n.TargetUserPlaceholder(),
+					HelpText:    i18n.TargetUserHelpText(),
+					Optional:    true,
+				},
+				{
+					DisplayName: i18n.TargetChannelDisplayName(),
+					Name:        "target_channel",
+					Type:        "select",
+					DataSource:  "channels",
+					Placeholder: i18n.TargetChannelPlaceholder(),
+					HelpText:    i18n.TargetChannelHelpText(),
+					Optional:    true,
+				},
+				{
+					DisplayName: i18n.QuickTimeDisplayName(),
+					Name:        "quick_time",
+					Type:        "select",
+					Default:     "in_30m",
+					Options:     quickTimeOptions,
+					HelpText:    i18n.QuickTimeHelpText(),
 					Optional:    false,
 				},
 				{
-					DisplayName: "발송 시각 (절대시각 또는 상대시간)",
-					Name:        "time",
+					DisplayName: i18n.CustomTimeDisplayName(),
+					Name:        "custom_time",
 					Type:        "text",
-					Placeholder: "2026-09-17 15:00 또는 in 30m, in 1h",
-					HelpText:    "지정 시각(YYYY-MM-DD HH:MM) 또는 상대 시간(in 10m, in 1h 등)을 입력하세요.",
-					Optional:    false,
+					Placeholder: i18n.CustomTimePlaceholder(),
+					HelpText:    i18n.CustomTimeHelpText(),
+					Optional:    true,
 				},
 				{
-					DisplayName: "메시지 내용",
+					DisplayName: i18n.MessageDisplayName(),
 					Name:        "message",
 					Type:        "textarea",
-					Placeholder: "예약 발송할 내용을 입력하세요.",
+					Placeholder: i18n.MessagePlaceholder(),
+					HelpText:    i18n.MessageHelpText(),
 					Optional:    false,
 				},
 			},
@@ -66,68 +139,112 @@ func (p *Plugin) handleDialogSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	targetRaw, _ := req.Submission["target"].(string)
-	timeRaw, _ := req.Submission["time"].(string)
+	i18n := p.getI18n(req.UserId)
+
+	targetUser, _ := req.Submission["target_user"].(string)
+	targetChannel, _ := req.Submission["target_channel"].(string)
+	quickTime, _ := req.Submission["quick_time"].(string)
+	customTime, _ := req.Submission["custom_time"].(string)
 	messageRaw, _ := req.Submission["message"].(string)
 
-	targetRaw = strings.TrimSpace(targetRaw)
-	timeRaw = strings.TrimSpace(timeRaw)
+	targetUser = strings.TrimSpace(targetUser)
+	targetChannel = strings.TrimSpace(targetChannel)
+	quickTime = strings.TrimSpace(quickTime)
+	customTime = strings.TrimSpace(customTime)
 	messageRaw = strings.TrimSpace(messageRaw)
 
 	errorsResp := &model.SubmitDialogResponse{
 		Errors: make(map[string]string),
 	}
 
-	if targetRaw == "" {
-		errorsResp.Errors["target"] = "수신 대상을 입력해주세요."
-	}
-	if timeRaw == "" {
-		errorsResp.Errors["time"] = "발송 시간을 입력해주세요."
-	}
 	if messageRaw == "" {
-		errorsResp.Errors["message"] = "메시지 내용을 입력해주세요."
+		errorsResp.Errors["message"] = i18n.ErrMessageEmpty()
 	}
 
+	// 1. Resolve Target
+	var targetType, targetID, targetName string
+	if targetUser != "" && targetChannel != "" {
+		errorsResp.Errors["target_user"] = i18n.ErrTargetConflict()
+		errorsResp.Errors["target_channel"] = i18n.ErrTargetConflict()
+	} else if targetUser != "" {
+		user, appErr := p.API.GetUser(targetUser)
+		if appErr != nil || user == nil {
+			errorsResp.Errors["target_user"] = i18n.ErrUserNotFound()
+		} else if user.DeleteAt != 0 {
+			errorsResp.Errors["target_user"] = i18n.ErrUserDeactivated()
+		} else {
+			targetType = TargetTypeDM
+			targetID = user.Id
+			targetName = user.Username
+		}
+	} else if targetChannel != "" {
+		channel, appErr := p.API.GetChannel(targetChannel)
+		if appErr != nil || channel == nil {
+			errorsResp.Errors["target_channel"] = i18n.ErrChannelNotFound()
+		} else {
+			targetType = TargetTypeChannel
+			targetID = channel.Id
+			targetName = channel.Name
+		}
+	} else {
+		// Default to current channel
+		channel, appErr := p.API.GetChannel(req.ChannelId)
+		if appErr != nil || channel == nil {
+			errorsResp.Errors["target_channel"] = i18n.ErrCurrentChannelFailed()
+		} else {
+			targetType = TargetTypeChannel
+			targetID = channel.Id
+			targetName = channel.Name
+		}
+	}
+
+	// 2. Resolve Scheduled Time
+	loc := p.getUserLocation(req.UserId)
 	var scheduledTime time.Time
-	if timeRaw != "" {
-		// Try parsing "in <duration>"
-		timeLow := strings.ToLower(timeRaw)
+
+	if customTime != "" {
+		// Custom time takes precedence if explicitly provided
+		timeLow := strings.ToLower(customTime)
 		if strings.HasPrefix(timeLow, "in ") {
 			durStr := strings.TrimSpace(strings.TrimPrefix(timeLow, "in "))
 			dur, err := time.ParseDuration(durStr)
 			if err != nil {
-				errorsResp.Errors["time"] = fmt.Sprintf("올바르지 않은 상대 시간 형식입니다: %s (예: in 30m, in 2h)", durStr)
+				errorsResp.Errors["custom_time"] = i18n.ErrInvalidRelativeTime(durStr)
 			} else {
 				scheduledTime = time.Now().Add(dur)
 			}
 		} else {
-			loc := p.getUserLocation(req.UserId)
 			var pErr error
-			scheduledTime, pErr = time.ParseInLocation("2006-01-02 15:04", timeRaw, loc)
+			scheduledTime, pErr = time.ParseInLocation("2006-01-02 15:04", customTime, loc)
 			if pErr != nil {
-				scheduledTime, pErr = time.ParseInLocation("2006-01-02 15:04:05", timeRaw, loc)
+				scheduledTime, pErr = time.ParseInLocation("2006-01-02 15:04:05", customTime, loc)
 			}
 			if pErr != nil {
-				errorsResp.Errors["time"] = "날짜 형식 오류: '2026-09-17 15:00' 또는 'in 30m' 형태로 입력하세요."
+				errorsResp.Errors["custom_time"] = i18n.ErrInvalidDateFormat()
 			}
 		}
+	} else if quickTime == "custom" {
+		errorsResp.Errors["custom_time"] = i18n.ErrCustomTimeEmpty()
+	} else if quickTime != "" {
+		var qErr error
+		scheduledTime, qErr = calculateQuickTime(quickTime, time.Now(), loc)
+		if qErr != nil {
+			errorsResp.Errors["quick_time"] = qErr.Error()
+		}
+	} else {
+		errorsResp.Errors["quick_time"] = i18n.QuickTimeHelpText()
+	}
 
-		if errorsResp.Errors["time"] == "" && scheduledTime.Before(time.Now()) {
-			errorsResp.Errors["time"] = "예약 시각은 현재 시각 이후여야 합니다."
+	if scheduledTime.IsZero() == false && scheduledTime.Before(time.Now()) {
+		if customTime != "" {
+			errorsResp.Errors["custom_time"] = i18n.ErrTimeInPast()
+		} else {
+			errorsResp.Errors["quick_time"] = i18n.ErrTimeInPast()
 		}
 	}
 
 	// If there are validation errors, return them to the dialog
 	if len(errorsResp.Errors) > 0 {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(errorsResp)
-		return
-	}
-
-	// Resolve target
-	targetType, targetID, targetName, err := p.resolveTarget(req.TeamId, req.ChannelId, targetRaw)
-	if err != nil {
-		errorsResp.Errors["target"] = err.Error()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(errorsResp)
 		return
@@ -166,22 +283,20 @@ func (p *Plugin) handleDialogSubmit(w http.ResponseWriter, r *http.Request) {
 	// Send an ephemeral notification to user confirming reservation
 	targetDisplay := targetName
 	if targetType == TargetTypeDM {
-		targetDisplay = "@" + targetName + " 님에게 1:1 DM"
+		if i18n.isKorean() {
+			targetDisplay = "@" + targetName + " 님에게 1:1 DM"
+		} else {
+			targetDisplay = "1:1 DM to @" + targetName
+		}
 	} else {
-		targetDisplay = "~" + targetName + " 채널"
+		if i18n.isKorean() {
+			targetDisplay = "~" + targetName + " 채널"
+		} else {
+			targetDisplay = "~" + targetName + " channel"
+		}
 	}
 
-	confirmMsg := fmt.Sprintf(":white_check_mark: **대화상자를 통한 메시지 예약이 완료되었습니다!**\n"+
-		"- **수신 대상**: %s\n"+
-		"- **발송 예정 시각**: %s\n"+
-		"- **메시지 내용**: %s\n"+
-		"- **예약 ID**: `%s` (취소: `/schedule cancel %s`)",
-		targetDisplay,
-		newPost.ScheduledTimeFormatted(),
-		messageRaw,
-		newPost.ID[:8],
-		newPost.ID[:8],
-	)
+	confirmMsg := i18n.DialogSuccessConfirmation(targetDisplay, newPost.ScheduledTimeFormatted(), newPost.ID[:8], messageRaw)
 
 	_ = p.API.SendEphemeralPost(req.UserId, &model.Post{
 		ChannelId: req.ChannelId,

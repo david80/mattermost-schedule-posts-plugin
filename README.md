@@ -8,22 +8,21 @@ A Mattermost plugin that allows users to schedule messages to be sent at a speci
 
 ## Key Features
 
-1. **Direct Messages (1:1 DM) & Channel Delivery**
-   - `@username`: Delivers scheduled messages to a 1:1 Direct Message channel with the user.
-   - `~channel`: Delivers scheduled messages to the designated public/private channel.
-   - `here`: Delivers scheduled messages to the current channel/thread context.
-2. **Interactive Modal Dialog**
-   - Open a clean popup modal dialog by simply typing `/schedule` without remembering complex command parameters.
-3. **Flexible Time Specification**
-   - **Relative time**: `in 30m`, `in 1h`, `in 2h30m`
-   - **Absolute time**: `at "2026-09-17 14:00"`
-4. **Mattermost Built-in KV Store Persistence**
-   - Scheduled messages are safely preserved even if the Mattermost server restarts.
-5. **Background Scheduler Worker**
-   - Runs a periodic check every 10 seconds to detect due messages, post them automatically, and clean up expired entries.
-6. **Schedule Management**
-   - View your scheduled posts: `/schedule list`
-   - Cancel scheduled posts: `/schedule cancel <id>`
+1. **Direct Messages (1:1 DM) & Channel Delivery with Autocomplete**
+   - In the interactive dialog, easily search and select colleagues or channels with native Mattermost autocomplete (`users` / `channels`).
+   - Automatically excludes deactivated accounts to prevent sending to inactive users.
+2. **Interactive Modal Dialog with Quick Time Presets**
+   - Open dialog with `/schedule`.
+   - Select common delivery times with 1-click presets: `10m`, `30m`, `1h`, `2h`, `3h`, `Tomorrow 9:00 AM`, `Tomorrow 1:00 PM`, `Next Monday 9:00 AM`, or specify a custom time.
+3. **Full Mattermost Markdown Support**
+   - Write rich markdown in your messages: bold, italic, strikethrough, links, inline code, fenced code blocks, blockquotes, lists, mentions, and emojis.
+   - Preserves message markdown formatting cleanly upon scheduled dispatch.
+4. **Bilingual Support (English & Korean)**
+   - Automatically detects user's Mattermost locale preference (`user.Locale`) and renders dialogs, command outputs, error messages, and post headers in either Korean or English.
+5. **Schedule Management & Markdown Preview**
+   - View your scheduled posts: `/schedule list` (safely sanitizes previews so markdown tables never break).
+   - View full scheduled content with live markdown rendering: `/schedule view <id>`.
+   - Cancel scheduled posts: `/schedule cancel <id>`.
 
 ---
 
@@ -33,39 +32,93 @@ A Mattermost plugin that allows users to schedule messages to be sent at a speci
 ```text
 /schedule
 ```
-> Opens a modal dialog where you can select the recipient/channel, schedule time, and post content.
+> Opens an interactive modal dialog with user/channel autocomplete, quick time presets, and markdown guidance.
 
-### 2. Schedule with Relative Time (`in <duration>`)
-```text
-# Schedule a 1:1 DM to a colleague in 30 minutes
-/schedule send @hong "Could you review the meeting slides?" in 30m
-
-# Schedule an announcement to a channel in 2 hours
-/schedule send ~town-square "Server maintenance scheduled for this afternoon." in 2h
-
-# Schedule a reminder in the current channel in 10 minutes
-/schedule send here "Coffee break starts now!" in 10m
-```
-
-### 3. Schedule with Absolute Time (`at "<YYYY-MM-DD HH:MM>"`)
-```text
-# Schedule a 1:1 DM for tomorrow at 9:00 AM
-/schedule send @charlie "Happy Birthday! :tada:" at "2026-09-17 09:00"
-
-# Schedule a channel announcement for tomorrow at 2:50 PM
-/schedule send ~dev-team "Sprint retro starts in 10 minutes." at "2026-09-17 14:50"
-```
-
-### 4. View and Cancel Scheduled Posts
+### 2. View and Manage Scheduled Posts
 ```text
 # List all your active scheduled posts
 /schedule list
 
-# Cancel a scheduled post (use ID or short prefix shown in list)
+# View full content and live markdown preview of a post
+/schedule view 7a3f89b1
+
+# Cancel a scheduled post
 /schedule cancel 7a3f89b1
 ```
 
-### 5. Help
+### 3. Schedule with Command Line
+```text
+# Relative time
+/schedule send @hong "Please review this document." in 30m
+
+# Absolute time
+/schedule send ~dev-team "Sprint review starts now." at "2026-09-18 14:00"
+```
+
+### 4. Help
+```text
+/schedule help
+```
+
+---
+---
+
+# Mattermost Scheduled Posts Plugin (한국어)
+
+지정된 시간에 **특정 채널** 또는 **동료(1:1 다이렉트 메시지 - DM)**에게 메시지를 예약 발송하는 Mattermost 플러그인입니다.
+
+## 주요 기능
+
+1. **수신 대상 검색 및 자동완성 (1:1 DM 및 채널)**
+   - 팝업 대화상자에서 동료 이름 또는 채널명을 자동완성 검색으로 손쉽게 선택 가능
+   - 비활성화(deactivated)된 계정은 자동완성 및 서버 검증을 통해 완벽히 제외/차단
+2. **발송 시각 빠른 선택 드롭다운 (프리셋)**
+   - 타이핑할 필요 없이 드롭다운 클릭 한 번으로 간편하게 시간 설정:
+     - `10분 후`, `30분 후 (기본값)`, `1시간 후`, `2시간 후`, `3시간 후`
+     - `내일 오전 09:00`, `내일 오후 01:00`, `다음 주 월요일 오전 09:00`
+     - 직접 지정 필요 시 보조 입력란(`2026-09-18 16:30` 또는 `in 45m`) 제공
+3. **메터모스트 마크다운(Markdown) 완벽 지원**
+   - 메시지 본문에 볼드(`**굵게**`), 링크(`[제목](url)`), 인용구(`>`), 코드블록(````), 멘션(`@홍길동`), 이모지(`:smile:`) 등 모든 마크다운 서식 지원
+   - 발송 시 마크다운 서식이 깨지지 않도록 본문 분리 포맷 적용
+4. **다국어(한국어 / 영어) 자동 지원**
+   - 사용자의 Mattermost 언어 설정(`user.Locale`)에 맞추어 팝업 창, 안내문, 에러 메시지, 발송 헤더가 한국어 또는 영어로 자동 표시
+5. **예약 관리 및 마크다운 상세 조회**
+   - 내 예약 목록 확인: `/schedule list` (마크다운 표가 깨지지 않도록 정제된 미리보기 제공)
+   - 마크다운 원본 상세 조회: `/schedule view <예약ID>` (실제 발송될 마크다운 서식 그대로 확인)
+   - 예약 취소: `/schedule cancel <예약ID>`
+
+---
+
+## 명령어 사용법
+
+### 1. 대화상자(팝업) 열기
+```text
+/schedule
+```
+> 수신 동료 자동완성 검색, 빠른 시간 선택, 마크다운 안내가 적용된 팝업이 표시됩니다.
+
+### 2. 예약 목록 확인, 상세 보기 및 취소
+```text
+# 내가 등록한 예약 메시지 목록 조회
+/schedule list
+
+# 예약 메시지의 전체 마크다운 본문 상세 확인
+/schedule view 7a3f89b1
+
+# 예약 취소
+/schedule cancel 7a3f89b1
+```
+
+### 3. 한 줄 명령어로 빠른 예약
+```text
+# 상대 시간으로 예약
+/schedule send @hong "회의자료 검토 부탁드립니다!" in 30m
+
+# 특정 시각으로 예약
+/schedule send ~dev-team "스프린트 회고 시작 10분 전입니다." at "2026-09-18 14:00"
+```
+
+### 4. 도움말
 ```text
 /schedule help
 ```
