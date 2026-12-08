@@ -1,5 +1,5 @@
 PLUGIN_ID ?= com.mattermost.scheduled-posts
-VERSION ?= 0.1.0
+VERSION ?= 0.1.1
 BUNDLE_NAME ?= $(PLUGIN_ID)-$(VERSION).tar.gz
 
 .PHONY: all build build-all dist clean test

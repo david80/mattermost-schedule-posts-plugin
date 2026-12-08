@@ -132,13 +132,13 @@ A Mattermost plugin that allows users to schedule messages to be sent at a speci
 # Cross-compiles for Linux, macOS, and Windows and creates bundle tarball
 make dist
 ```
-The output file will be generated at `dist/com.mattermost.scheduled-posts-0.1.0.tar.gz`.
+The output file will be generated at `dist/com.mattermost.scheduled-posts-0.1.1.tar.gz`.
 
 ### 2. Install on Mattermost Server
 1. Log in to Mattermost with a **System Administrator** account.
 2. Go to **System Console**.
 3. Under the left navigation, click **Plugins > Plugin Management**.
-4. In the **Upload Plugin** section, upload `dist/com.mattermost.scheduled-posts-0.1.0.tar.gz`.
+4. In the **Upload Plugin** section, upload `dist/com.mattermost.scheduled-posts-0.1.1.tar.gz`.
 5. Under **Installed Plugins**, find **Scheduled Posts Plugin** and click **Enable**.
 6. Type `/schedule` in any channel to start using it.
 
@@ -222,12 +222,12 @@ The output file will be generated at `dist/com.mattermost.scheduled-posts-0.1.0.
 # 전체 플랫폼(Linux, macOS, Windows) 크로스 컴파일 및 번들 압축
 make dist
 ```
-빌드가 완료되면 `dist/com.mattermost.scheduled-posts-0.1.0.tar.gz` 파일이 생성됩니다.
+빌드가 완료되면 `dist/com.mattermost.scheduled-posts-0.1.1.tar.gz` 파일이 생성됩니다.
 
 ### 2. Mattermost 서버에 설치
 1. Mattermost 시스템 관리자 계정으로 로그인합니다.
 2. **시스템 콘솔 (System Console)** 로 이동합니다.
 3. 좌측 메뉴에서 **플러그인 (Plugins) > 플러그인 관리 (Plugin Management)** 를 클릭합니다.
-4. **플러그인 업로드 (Upload Plugin)** 항목에서 `dist/com.mattermost.scheduled-posts-0.1.0.tar.gz` 파일을 업로드합니다.
+4. **플러그인 업로드 (Upload Plugin)** 항목에서 `dist/com.mattermost.scheduled-posts-0.1.1.tar.gz` 파일을 업로드합니다.
 5. 설치된 플러그인 목록에서 **Scheduled Posts Plugin**을 찾아 **활성화(Enable)** 버튼을 클릭합니다.
 6. 채널에서 `/schedule` 명령어를 입력하여 사용합니다.
